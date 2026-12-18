@@ -1,6 +1,7 @@
 """Tests for the Black Opium-inspired recipe entry."""
 
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +37,32 @@ class EntryTextTest(unittest.TestCase):
             target = Path(tmp) / "nested" / "entry.txt"
             with mock.patch.dict(os.environ, {"OUTPUT_PATH": str(target)}):
                 main.main()
+            self.assertEqual(target.read_text(encoding="utf-8"), main.ENTRY)
+
+    def test_output_mode_is_world_readable(self) -> None:
+        # Regression: mkstemp's 0600 temp mode survived os.replace and
+        # the grader (another user) could not read entry.txt.
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "deeper" / "entry.txt"
+            with mock.patch.dict(os.environ, {"OUTPUT_PATH": str(target)}):
+                main.main()
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+            # Parent directories created by the program are 0755.
+            self.assertEqual(
+                stat.S_IMODE(target.parent.stat().st_mode), 0o755
+            )
+            self.assertEqual(
+                stat.S_IMODE(target.parent.parent.stat().st_mode), 0o755
+            )
+
+    def test_rewrite_over_private_file_stays_world_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "entry.txt"
+            target.write_text("stale", encoding="utf-8")
+            os.chmod(target, 0o600)
+            with mock.patch.dict(os.environ, {"OUTPUT_PATH": str(target)}):
+                main.main()
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
             self.assertEqual(target.read_text(encoding="utf-8"), main.ENTRY)
 
 

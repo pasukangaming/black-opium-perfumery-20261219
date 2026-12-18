@@ -44,14 +44,42 @@ def validate(text: str) -> None:
         raise ValueError(f"entry is missing notes: {', '.join(missing)}")
 
 
+def ensure_parent_dir(parent: Path) -> None:
+    """Create missing parent directories world-traversable (0755).
+
+    Directories that already exist (e.g. the grader's output mount) are
+    left untouched; only directories this program creates are chmodded,
+    so a restrictive umask cannot hide the entry from another user.
+    """
+    missing: list[Path] = []
+    cursor = parent
+    while not cursor.exists():
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    for created in missing:
+        os.chmod(created, 0o755)
+
+
 def write_atomically(output: Path, text: str) -> None:
-    """Write via a temp file in the same directory, then rename."""
-    output.parent.mkdir(parents=True, exist_ok=True)
+    """Write via a temp file in the same directory, then rename.
+
+    mkstemp creates the temp file mode 0600, and os.replace preserves
+    that mode, so the final entry would be unreadable by a grader
+    running as a different user. Chmod the temp file to 0644 before
+    the rename so the published entry is world-readable.
+    """
+    ensure_parent_dir(output.parent)
     fd, tmp_name = tempfile.mkstemp(dir=output.parent, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+        os.chmod(tmp_name, 0o644)
         os.replace(tmp_name, output)
+        # Belt and braces: assert the published mode on the target too.
+        os.chmod(output, 0o644)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
